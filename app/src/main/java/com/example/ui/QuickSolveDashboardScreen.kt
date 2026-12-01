@@ -886,18 +886,41 @@ private fun PipelineConfigCard(
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = stringResource(R.string.label_model_choice),
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                val isOpenRouter = uiState.settings.isOpenRouterKey ||
+                    uiState.apiKeyDraft.trim().startsWith("sk-or-", ignoreCase = true)
+                val modelOptions = if (isOpenRouter) {
+                    QuickSolveSettings.OPENROUTER_FREE_MODELS
+                } else {
+                    QuickSolveSettings.GEMINI_MODELS
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(R.string.label_model_choice),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = if (isOpenRouter) "OPENROUTER FREE" else "GOOGLE GEMINI",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (isOpenRouter) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
+                    )
+                }
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    QuickSolveSettings.AVAILABLE_MODELS.forEach { modelId ->
+                    modelOptions.forEach { modelId ->
                         val selected = uiState.settings.modelId == modelId
-                        val chipLabel = if (modelId.contains("flash")) "$modelId • 0-think" else modelId
+                        val chipLabel = when {
+                            modelId.endsWith(":free") -> modelId.substringAfter("/").removeSuffix(":free") + " • free"
+                            modelId == "openrouter/free" -> "openrouter/free • auto"
+                            modelId.contains("flash") -> "$modelId • 0-think"
+                            else -> modelId
+                        }
                         FilterChip(
                             selected = selected,
                             onClick = { onSelectModel(modelId) },

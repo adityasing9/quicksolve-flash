@@ -205,7 +205,10 @@ class OverlayCaptureService : Service() {
             },
         )
 
-        GeminiStreamClient.prewarmConnection()
+        serviceScope.launch {
+            val key = settingsRepository.getCurrentSettings().apiKey
+            GeminiStreamClient.prewarmConnection(key)
+        }
 
         if (Settings.canDrawOverlays(this)) {
             attachFloatingEdgePill()
@@ -637,6 +640,10 @@ class OverlayCaptureService : Service() {
         if (settings.textFirstFastPath) {
             val ocrOutcome = withContext(Dispatchers.Default) {
                 ocrFastPath.analyze(bitmap)
+            }
+            if (ocrOutcome.isQuizInterstitial) {
+                bitmap.recycle()
+                return ocrOutcome.extractedText.replace(Regex("\\s+"), " ").trim()
             }
             if (ocrOutcome.isCleanForTextFastPath) {
                 val normalized = ocrOutcome.extractedText.replace(Regex("\\s+"), " ").trim()

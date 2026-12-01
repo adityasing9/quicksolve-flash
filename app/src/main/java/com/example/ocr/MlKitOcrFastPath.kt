@@ -11,6 +11,7 @@ import kotlin.coroutines.resume
 data class OcrOutcome(
     val extractedText: String,
     val isCleanForTextFastPath: Boolean,
+    val isQuizInterstitial: Boolean,
     val elapsedMs: Long,
 )
 
@@ -44,8 +45,22 @@ class MlKitOcrFastPath {
         return OcrOutcome(
             extractedText = recognizedText,
             isCleanForTextFastPath = evaluateCleanliness(recognizedText),
+            isQuizInterstitial = evaluateQuizInterstitial(recognizedText),
             elapsedMs = elapsedMs,
         )
+    }
+
+    private fun evaluateQuizInterstitial(rawText: String): Boolean {
+        val normalized = rawText.replace(Regex("\\s+"), " ").trim()
+        if (normalized.isEmpty()) return false
+        if (INTERSTITIAL_REGEX.containsMatchIn(normalized) && normalized.length < 48) {
+            return true
+        }
+        // Very short single-word status labels without math operators or question marks (e.g. "Correct", "Next")
+        val hasQuestionCue = normalized.contains('?') ||
+            normalized.contains('=') ||
+            normalized.length >= 12
+        return !hasQuestionCue && !normalized.contains(' ')
     }
 
     private fun evaluateCleanliness(rawText: String): Boolean {
@@ -82,6 +97,10 @@ class MlKitOcrFastPath {
         private val COMPLEX_SYMBOL_REGEX = Regex("[∫∑∏√∞≈≠≤≥±∆∇∂πθλμΩαβγ°→←↔⇒⇔∈∉∪∩⊂⊃]")
         private val VISUAL_CUE_REGEX = Regex(
             "\\b(diagram|figure|graph|chart|plot|circuit|image|shown below|shown above|shaded|triangle|circle shown|map below)\\b",
+            RegexOption.IGNORE_CASE,
+        )
+        private val INTERSTITIAL_REGEX = Regex(
+            "^(correct|incorrect|wrong|time'?s up|times up|get ready|waiting for.*|leaderboard|you got it|too slow|loading\\.{0,3}|well done|nice try)[!.]*$",
             RegexOption.IGNORE_CASE,
         )
     }
