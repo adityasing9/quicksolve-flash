@@ -396,6 +396,7 @@ class OverlayCaptureService : Service() {
                         onCopy = { text -> copyToClipboard(text) },
                         onRetryWithVision = { retryLastCaptureWithVision() },
                         onOpenCrop = { showCropOverlay(isWatchMode = false) },
+                        onStartWatch = { showCropOverlay(isWatchMode = true) },
                         onStopWatch = { stopContinuousWatch() },
                         onDismiss = { dismissAnswerOverlay() },
                         onDragDelta = { dx, dy -> moveAnswerCardBy(dx, dy) },
@@ -517,7 +518,7 @@ class OverlayCaptureService : Service() {
             }
             if (initialFrame != null) {
                 lastSolvedGrid = withContext(Dispatchers.Default) {
-                    captureMgr.computeLumaGrid16x16(initialFrame)
+                    captureMgr.computeLumaGrid32x32(initialFrame)
                 }
                 lastSolvedOcrNormalized = solvePreCapturedBitmap(
                     bitmap = initialFrame,
@@ -537,15 +538,14 @@ class OverlayCaptureService : Service() {
 
                 val probeGrid = withContext(Dispatchers.Default) {
                     try {
-                        captureMgr.computeLumaGrid16x16(probeFrame)
+                        captureMgr.computeLumaGrid32x32(probeFrame)
                     } finally {
                         probeFrame.recycle()
                     }
                 }
 
                 val prevGrid = lastSolvedGrid
-                val diff = if (prevGrid != null) captureMgr.meanLumaDiff(probeGrid, prevGrid) else 255f
-                if (diff < WATCH_LUMA_DIFF_THRESHOLD) {
+                if (prevGrid != null && !captureMgr.hasSignificantChange(probeGrid, prevGrid)) {
                     continue
                 }
 
@@ -556,7 +556,7 @@ class OverlayCaptureService : Service() {
                 } ?: continue
 
                 val settledGrid = withContext(Dispatchers.Default) {
-                    captureMgr.computeLumaGrid16x16(settledFrame)
+                    captureMgr.computeLumaGrid32x32(settledFrame)
                 }
                 lastSolvedGrid = settledGrid
 
@@ -927,10 +927,10 @@ class OverlayCaptureService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-        val cropIntent = PendingIntent.getService(
+        val watchIntent = PendingIntent.getService(
             this,
-            102,
-            Intent(this, OverlayCaptureService::class.java).setAction(ACTION_START_CROP),
+            104,
+            Intent(this, OverlayCaptureService::class.java).setAction(ACTION_START_WATCH),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
@@ -950,7 +950,7 @@ class OverlayCaptureService : Service() {
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setContentIntent(openAppIntent)
             .addAction(0, getString(R.string.action_instant_snap), snapIntent)
-            .addAction(0, getString(R.string.action_drag_crop), cropIntent)
+            .addAction(0, getString(R.string.action_watch_region), watchIntent)
             .addAction(0, getString(R.string.action_stop_engine), stopIntent)
             .build()
     }
@@ -1009,9 +1009,8 @@ class OverlayCaptureService : Service() {
     companion object {
         private const val CHANNEL_ID = "quicksolve_overlay_engine"
         private const val NOTIFICATION_ID = 4201
-        private const val WATCH_POLL_INTERVAL_MS = 450L
-        private const val WATCH_SETTLE_DELAY_MS = 240L
-        private const val WATCH_LUMA_DIFF_THRESHOLD = 6.5f
+        private const val WATCH_POLL_INTERVAL_MS = 300L
+        private const val WATCH_SETTLE_DELAY_MS = 150L
 
         const val ACTION_START = "com.example.action.START_OVERLAY_ENGINE"
         const val ACTION_STOP = "com.example.action.STOP_OVERLAY_ENGINE"

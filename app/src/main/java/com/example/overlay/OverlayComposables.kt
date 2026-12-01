@@ -174,6 +174,7 @@ fun AnswerCardOverlay(
     onCopy: (String) -> Unit,
     onRetryWithVision: () -> Unit,
     onOpenCrop: () -> Unit,
+    onStartWatch: () -> Unit,
     onStopWatch: () -> Unit,
     onDismiss: () -> Unit,
     onDragDelta: (dx: Float, dy: Float) -> Unit,
@@ -253,6 +254,22 @@ fun AnswerCardOverlay(
                         metrics = state.metrics,
                         modifier = Modifier.weight(1f),
                     )
+
+                    if (!isWatching) {
+                        IconButton(
+                            onClick = onStartWatch,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("overlay_watch_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.RemoveRedEye,
+                                contentDescription = stringResource(R.string.action_watch_region),
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
 
                     IconButton(
                         onClick = onOpenCrop,

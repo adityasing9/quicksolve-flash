@@ -296,34 +296,42 @@ class ScreenCaptureManager(
     }
 
     /**
-     * Computes a fast 16x16 grayscale luma fingerprint for change detection (~1-2ms).
+     * Computes a fast 32x32 grayscale luma fingerprint for change detection (~1-2ms).
      */
-    fun computeLumaGrid16x16(bitmap: Bitmap): IntArray {
-        val grid = IntArray(256)
+    fun computeLumaGrid32x32(bitmap: Bitmap): IntArray {
+        val grid = IntArray(1024)
         val w = max(1, bitmap.width)
         val h = max(1, bitmap.height)
-        for (gy in 0 until 16) {
-            val py = ((gy + 0.5f) * h / 16f).toInt().coerceIn(0, h - 1)
-            for (gx in 0 until 16) {
-                val px = ((gx + 0.5f) * w / 16f).toInt().coerceIn(0, w - 1)
+        for (gy in 0 until 32) {
+            val py = ((gy + 0.5f) * h / 32f).toInt().coerceIn(0, h - 1)
+            for (gx in 0 until 32) {
+                val px = ((gx + 0.5f) * w / 32f).toInt().coerceIn(0, w - 1)
                 val c = bitmap.getPixel(px, py)
                 val r = (c shr 16) and 0xFF
                 val g = (c shr 8) and 0xFF
                 val b = c and 0xFF
-                grid[gy * 16 + gx] = (r * 77 + g * 150 + b * 29) shr 8
+                grid[gy * 32 + gx] = (r * 77 + g * 150 + b * 29) shr 8
             }
         }
         return grid
     }
 
-    fun meanLumaDiff(a: IntArray, b: IntArray): Float {
-        if (a.size != b.size || a.isEmpty()) return 255f
+    /**
+     * Detects even subtle text-only quiz question changes while ignoring minor rendering noise.
+     */
+    fun hasSignificantChange(a: IntArray, b: IntArray): Boolean {
+        if (a.size != b.size || a.isEmpty()) return true
         var sum = 0
+        var changedCount = 0
         for (i in a.indices) {
             val d = a[i] - b[i]
-            sum += if (d < 0) -d else d
+            val absD = if (d < 0) -d else d
+            sum += absD
+            if (absD > 18) changedCount++
         }
-        return sum.toFloat() / a.size.toFloat()
+        val meanDiff = sum.toFloat() / a.size.toFloat()
+        val changedFraction = changedCount.toFloat() / a.size.toFloat()
+        return meanDiff >= 2.2f || changedFraction >= 0.018f
     }
 
     fun isScreenOffPaused(): Boolean = isPausedForScreenOff.get()
