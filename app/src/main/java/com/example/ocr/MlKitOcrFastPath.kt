@@ -53,6 +53,9 @@ class MlKitOcrFastPath {
     private fun evaluateQuizInterstitial(rawText: String): Boolean {
         val normalized = rawText.replace(Regex("\\s+"), " ").trim()
         if (normalized.isEmpty()) return false
+        if (QUIZ_INTERSTITIAL_PHRASE_REGEX.containsMatchIn(normalized)) {
+            return true
+        }
         if (INTERSTITIAL_REGEX.containsMatchIn(normalized) && normalized.length < 48) {
             return true
         }
@@ -101,6 +104,10 @@ class MlKitOcrFastPath {
         )
         private val INTERSTITIAL_REGEX = Regex(
             "^(correct|incorrect|wrong|time'?s up|times up|get ready|waiting for.*|leaderboard|you got it|too slow|loading\\.{0,3}|well done|nice try)[!.]*$",
+            RegexOption.IGNORE_CASE,
+        )
+        private val QUIZ_INTERSTITIAL_PHRASE_REGEX = Regex(
+            "(get ready to play|respond quickly to get more points|waiting for (the )?presenter|quicksolve flash|stop overlay engine)",
             RegexOption.IGNORE_CASE,
         )
     }

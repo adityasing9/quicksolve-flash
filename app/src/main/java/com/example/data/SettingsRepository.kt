@@ -23,14 +23,25 @@ data class QuickSolveSettings(
     val isOpenRouterKey: Boolean
         get() = apiKey.trim().startsWith("sk-or-", ignoreCase = true)
 
+    val isGroqKey: Boolean
+        get() = apiKey.trim().startsWith("gsk_", ignoreCase = true)
+
     companion object {
         const val DEFAULT_MODEL_ID = "gemini-2.5-flash"
         const val DEFAULT_OPENROUTER_MODEL_ID = "openrouter/free"
+        const val DEFAULT_GROQ_MODEL_ID = "llama-3.1-8b-instant"
+        const val GROQ_VISION_MODEL_ID = "meta-llama/llama-4-scout-17b-16e-instruct"
 
         val GEMINI_MODELS = listOf(
             "gemini-2.5-flash",
             "gemini-2.5-flash-lite",
             "gemini-2.5-pro",
+        )
+
+        val GROQ_MODELS = listOf(
+            "llama-3.1-8b-instant",
+            "llama-3.3-70b-versatile",
+            "meta-llama/llama-4-scout-17b-16e-instruct",
         )
 
         val OPENROUTER_FREE_MODELS = listOf(
@@ -65,10 +76,19 @@ class SettingsRepository(private val context: Context) {
         context.quickSolveDataStore.edit { prefs ->
             prefs[Keys.API_KEY] = trimmed
             val currentModel = prefs[Keys.MODEL_ID] ?: QuickSolveSettings.DEFAULT_MODEL_ID
-            if (trimmed.startsWith("sk-or-", ignoreCase = true) && !currentModel.contains("/")) {
-                prefs[Keys.MODEL_ID] = QuickSolveSettings.DEFAULT_OPENROUTER_MODEL_ID
-            } else if (trimmed.startsWith("AIza", ignoreCase = true) && currentModel.contains("/")) {
-                prefs[Keys.MODEL_ID] = QuickSolveSettings.DEFAULT_MODEL_ID
+            when {
+                trimmed.startsWith("gsk_", ignoreCase = true) &&
+                    currentModel !in QuickSolveSettings.GROQ_MODELS -> {
+                    prefs[Keys.MODEL_ID] = QuickSolveSettings.DEFAULT_GROQ_MODEL_ID
+                }
+                trimmed.startsWith("sk-or-", ignoreCase = true) &&
+                    currentModel !in QuickSolveSettings.OPENROUTER_FREE_MODELS -> {
+                    prefs[Keys.MODEL_ID] = QuickSolveSettings.DEFAULT_OPENROUTER_MODEL_ID
+                }
+                trimmed.startsWith("AIza", ignoreCase = true) &&
+                    currentModel !in QuickSolveSettings.GEMINI_MODELS -> {
+                    prefs[Keys.MODEL_ID] = QuickSolveSettings.DEFAULT_MODEL_ID
+                }
             }
         }
     }

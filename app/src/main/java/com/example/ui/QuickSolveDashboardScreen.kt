@@ -886,12 +886,18 @@ private fun PipelineConfigCard(
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                val isOpenRouter = uiState.settings.isOpenRouterKey ||
-                    uiState.apiKeyDraft.trim().startsWith("sk-or-", ignoreCase = true)
-                val modelOptions = if (isOpenRouter) {
-                    QuickSolveSettings.OPENROUTER_FREE_MODELS
-                } else {
-                    QuickSolveSettings.GEMINI_MODELS
+                val draftTrimmed = uiState.apiKeyDraft.trim()
+                val isGroq = uiState.settings.isGroqKey || draftTrimmed.startsWith("gsk_", ignoreCase = true)
+                val isOpenRouter = !isGroq && (uiState.settings.isOpenRouterKey || draftTrimmed.startsWith("sk-or-", ignoreCase = true))
+                val modelOptions = when {
+                    isGroq -> QuickSolveSettings.GROQ_MODELS
+                    isOpenRouter -> QuickSolveSettings.OPENROUTER_FREE_MODELS
+                    else -> QuickSolveSettings.GEMINI_MODELS
+                }
+                val providerLabel = when {
+                    isGroq -> "GROQ LPU • 14.4K/DAY"
+                    isOpenRouter -> "OPENROUTER FREE"
+                    else -> "GOOGLE GEMINI"
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -904,9 +910,9 @@ private fun PipelineConfigCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Text(
-                        text = if (isOpenRouter) "OPENROUTER FREE" else "GOOGLE GEMINI",
+                        text = providerLabel,
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (isOpenRouter) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
+                        color = if (isGroq || isOpenRouter) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
                     )
                 }
                 FlowRow(
@@ -916,6 +922,9 @@ private fun PipelineConfigCard(
                     modelOptions.forEach { modelId ->
                         val selected = uiState.settings.modelId == modelId
                         val chipLabel = when {
+                            modelId == "llama-3.1-8b-instant" -> "llama-3.1-8b • 14.4K/d"
+                            modelId == "llama-3.3-70b-versatile" -> "llama-3.3-70b • 1K/d"
+                            modelId.contains("llama-4-scout") -> "llama-4-scout • vision"
                             modelId.endsWith(":free") -> modelId.substringAfter("/").removeSuffix(":free") + " • free"
                             modelId == "openrouter/free" -> "openrouter/free • auto"
                             modelId.contains("flash") -> "$modelId • 0-think"

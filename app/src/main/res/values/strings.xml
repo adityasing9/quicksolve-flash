@@ -45,8 +45,8 @@
     <string name="btn_grant">Grant</string>
 
     <string name="section_pipeline">AI STREAMING PIPELINE</string>
-    <string name="label_api_key">Gemini or OpenRouter API Key</string>
-    <string name="placeholder_api_key">AIzaSy... or sk-or-v1-...</string>
+    <string name="label_api_key">Groq, Gemini, or OpenRouter Key</string>
+    <string name="placeholder_api_key">gsk_... or AIzaSy... or sk-or-...</string>
     <string name="btn_save_key">Save Key</string>
     <string name="key_saved_badge">KEY SAVED</string>
     <string name="key_missing_badge">KEY NEEDED</string>

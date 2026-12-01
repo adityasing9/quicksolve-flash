@@ -26,8 +26,11 @@ import java.util.concurrent.TimeUnit
  */
 object GeminiStreamClient {
 
+    private enum class Provider { GEMINI, OPENROUTER, GROQ }
+
     private const val GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models"
     private const val OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
+    private const val GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
     private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
     private const val SYSTEM_INSTRUCTION =
@@ -42,18 +45,26 @@ object GeminiStreamClient {
         .retryOnConnectionFailure(true)
         .build()
 
-    fun isOpenRouter(apiKey: String, modelId: String): Boolean {
-        return apiKey.trim().startsWith("sk-or-", ignoreCase = true) || modelId.contains("/")
+    private fun detectProvider(apiKey: String, modelId: String): Provider {
+        val trimmed = apiKey.trim()
+        return when {
+            trimmed.startsWith("gsk_", ignoreCase = true) -> Provider.GROQ
+            trimmed.startsWith("sk-or-", ignoreCase = true) ||
+                modelId.endsWith(":free") ||
+                modelId == "openrouter/free" -> Provider.OPENROUTER
+            else -> Provider.GEMINI
+        }
     }
 
     /**
      * Pre-warms DNS and TLS/HTTP2 socket to the active provider when engine arms.
      */
     fun prewarmConnection(apiKey: String = "") {
-        val url = if (apiKey.trim().startsWith("sk-or-", ignoreCase = true)) {
-            "https://openrouter.ai/"
-        } else {
-            "https://generativelanguage.googleapis.com/"
+        val trimmed = apiKey.trim()
+        val url = when {
+            trimmed.startsWith("gsk_", ignoreCase = true) -> "https://api.groq.com/"
+            trimmed.startsWith("sk-or-", ignoreCase = true) -> "https://openrouter.ai/"
+            else -> "https://generativelanguage.googleapis.com/"
         }
         val request = Request.Builder()
             .url(url)
@@ -72,13 +83,19 @@ object GeminiStreamClient {
         modelId: String,
         text: String,
     ): Flow<String> {
-        if (isOpenRouter(apiKey, modelId)) {
-            val payload = buildOpenRouterPayload(modelId = modelId, text = text, webpBase64 = null)
+        val provider = detectProvider(apiKey, modelId)
+        if (provider != Provider.GEMINI) {
+            val payload = buildOpenAiCompatiblePayload(
+                provider = provider,
+                modelId = modelId,
+                text = text,
+                webpBase64 = null,
+            )
             return executeSseStream(
                 apiKey = apiKey,
                 modelId = modelId,
                 jsonBody = payload.toString(),
-                useOpenRouter = true,
+                provider = provider,
             )
         }
         val userParts = JSONArray().apply {
@@ -89,7 +106,7 @@ object GeminiStreamClient {
             apiKey = apiKey,
             modelId = modelId,
             jsonBody = payload.toString(),
-            useOpenRouter = false,
+            provider = Provider.GEMINI,
         )
     }
 
@@ -99,8 +116,10 @@ object GeminiStreamClient {
         webpBytes: ByteArray,
     ): Flow<String> {
         val base64Image = Base64.encodeToString(webpBytes, Base64.NO_WRAP)
-        if (isOpenRouter(apiKey, modelId)) {
-            val payload = buildOpenRouterPayload(
+        val provider = detectProvider(apiKey, modelId)
+        if (provider != Provider.GEMINI) {
+            val payload = buildOpenAiCompatiblePayload(
+                provider = provider,
                 modelId = modelId,
                 text = "Solve the question shown in this screen crop.",
                 webpBase64 = base64Image,
@@ -109,7 +128,7 @@ object GeminiStreamClient {
                 apiKey = apiKey,
                 modelId = modelId,
                 jsonBody = payload.toString(),
-                useOpenRouter = true,
+                provider = provider,
             )
         }
         val userParts = JSONArray().apply {
@@ -128,16 +147,27 @@ object GeminiStreamClient {
             apiKey = apiKey,
             modelId = modelId,
             jsonBody = payload.toString(),
-            useOpenRouter = false,
+            provider = Provider.GEMINI,
         )
     }
 
-    private fun buildOpenRouterPayload(
+    private fun buildOpenAiCompatiblePayload(
+        provider: Provider,
         modelId: String,
         text: String,
         webpBase64: String?,
     ): JSONObject {
-        val effectiveModel = if (modelId.contains("/")) modelId else "openrouter/free"
+        val effectiveModel = when (provider) {
+            Provider.GROQ -> when {
+                webpBase64 != null && !modelId.contains("scout", ignoreCase = true) && !modelId.contains("maverick", ignoreCase = true) ->
+                    "meta-llama/llama-4-scout-17b-16e-instruct"
+                modelId.isBlank() || modelId.startsWith("gemini") -> "llama-3.1-8b-instant"
+                else -> modelId
+            }
+            Provider.OPENROUTER -> if (modelId.contains("/")) modelId else "openrouter/free"
+            Provider.GEMINI -> modelId
+        }
+
         val userContent: Any = if (webpBase64 != null) {
             JSONArray().apply {
                 put(
@@ -171,14 +201,17 @@ object GeminiStreamClient {
             )
         }
 
-        return JSONObject()
-            .put("model", effectiveModel)
-            .put("stream", true)
-            .put("temperature", 0.1)
-            .put("max_tokens", 80)
-            .put("provider", JSONObject().put("sort", "latency"))
-            .put("reasoning", JSONObject().put("enabled", false))
-            .put("messages", messages)
+        return JSONObject().apply {
+            put("model", effectiveModel)
+            put("stream", true)
+            put("temperature", 0.1)
+            put("max_tokens", 96)
+            if (provider == Provider.OPENROUTER) {
+                put("provider", JSONObject().put("sort", "latency"))
+                put("reasoning", JSONObject().put("enabled", false))
+            }
+            put("messages", messages)
+        }
     }
 
     private fun buildGeminiPayload(
@@ -215,23 +248,31 @@ object GeminiStreamClient {
         apiKey: String,
         modelId: String,
         jsonBody: String,
-        useOpenRouter: Boolean,
+        provider: Provider,
     ): Flow<String> = callbackFlow {
         val requestBuilder = Request.Builder()
             .header("Accept", "text/event-stream")
             .header("Cache-Control", "no-cache")
             .post(jsonBody.toRequestBody(JSON_MEDIA_TYPE))
 
-        if (useOpenRouter) {
-            requestBuilder
-                .url(OPENROUTER_URL)
-                .header("Authorization", "Bearer ${apiKey.trim()}")
-                .header("HTTP-Referer", "https://github.com/adityasing9/quicksolve-flash")
-                .header("X-Title", "QuickSolve Flash")
-        } else {
-            requestBuilder
-                .url("$GEMINI_BASE_URL/$modelId:streamGenerateContent?alt=sse")
-                .header("x-goog-api-key", apiKey.trim())
+        when (provider) {
+            Provider.GROQ -> {
+                requestBuilder
+                    .url(GROQ_URL)
+                    .header("Authorization", "Bearer ${apiKey.trim()}")
+            }
+            Provider.OPENROUTER -> {
+                requestBuilder
+                    .url(OPENROUTER_URL)
+                    .header("Authorization", "Bearer ${apiKey.trim()}")
+                    .header("HTTP-Referer", "https://github.com/adityasing9/quicksolve-flash")
+                    .header("X-Title", "QuickSolve Flash")
+            }
+            Provider.GEMINI -> {
+                requestBuilder
+                    .url("$GEMINI_BASE_URL/$modelId:streamGenerateContent?alt=sse")
+                    .header("x-goog-api-key", apiKey.trim())
+            }
         }
 
         val call = okHttpClient.newCall(requestBuilder.build())
