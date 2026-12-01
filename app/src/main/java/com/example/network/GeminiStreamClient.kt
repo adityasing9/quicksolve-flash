@@ -1,0 +1,207 @@
+package com.example.network
+
+import android.util.Base64
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.flowOn
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.ConnectionPool
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+
+/**
+ * Singleton ultra-low-latency Gemini SSE streaming client with HTTP/2 connection pooling
+ * and zero-budget thinkingConfig to minimize time-to-first-token.
+ */
+object GeminiStreamClient {
+
+    private const val BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models"
+    private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+
+    private const val SYSTEM_INSTRUCTION =
+        "Answer the question shown on screen immediately and concisely. For MCQs, output the exact option letter and answer first, followed by one brief sentence explaining why. No greetings, markdown headers, or filler."
+
+    private val okHttpClient: OkHttpClient = OkHttpClient.Builder()
+        .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
+        .connectionPool(ConnectionPool(5, 5, TimeUnit.MINUTES))
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .writeTimeout(15, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
+        .build()
+
+    /**
+     * Pre-warms DNS and TLS/HTTP2 socket to generativelanguage.googleapis.com when engine arms.
+     */
+    fun prewarmConnection() {
+        val request = Request.Builder()
+            .url("https://generativelanguage.googleapis.com/")
+            .head()
+            .build()
+        okHttpClient.newCall(request).enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) = Unit
+            override fun onResponse(call: Call, response: Response) {
+                response.close()
+            }
+        })
+    }
+
+    fun streamFromText(
+        apiKey: String,
+        modelId: String,
+        text: String,
+    ): Flow<String> {
+        val userParts = JSONArray().apply {
+            put(JSONObject().put("text", text))
+        }
+        val payload = buildRequestPayload(modelId = modelId, userParts = userParts)
+        return executeSseStream(apiKey = apiKey, modelId = modelId, jsonBody = payload.toString())
+    }
+
+    fun streamFromImage(
+        apiKey: String,
+        modelId: String,
+        webpBytes: ByteArray,
+    ): Flow<String> {
+        val base64Image = Base64.encodeToString(webpBytes, Base64.NO_WRAP)
+        val userParts = JSONArray().apply {
+            put(
+                JSONObject().put(
+                    "inline_data",
+                    JSONObject()
+                        .put("mime_type", "image/webp")
+                        .put("data", base64Image),
+                ),
+            )
+            put(JSONObject().put("text", "Solve the question shown in this screen crop."))
+        }
+        val payload = buildRequestPayload(modelId = modelId, userParts = userParts)
+        return executeSseStream(apiKey = apiKey, modelId = modelId, jsonBody = payload.toString())
+    }
+
+    private fun buildRequestPayload(
+        modelId: String,
+        userParts: JSONArray,
+    ): JSONObject {
+        val systemInstructionObj = JSONObject().put(
+            "parts",
+            JSONArray().put(JSONObject().put("text", SYSTEM_INSTRUCTION)),
+        )
+
+        val generationConfig = JSONObject().apply {
+            put("temperature", 0.1)
+            // Zero thinking budget eliminates reasoning latency on Flash / Flash-Lite models.
+            if (modelId.contains("flash", ignoreCase = true)) {
+                put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
+            }
+        }
+
+        val contents = JSONArray().put(
+            JSONObject()
+                .put("role", "user")
+                .put("parts", userParts),
+        )
+
+        return JSONObject()
+            .put("system_instruction", systemInstructionObj)
+            .put("contents", contents)
+            .put("generationConfig", generationConfig)
+    }
+
+    private fun executeSseStream(
+        apiKey: String,
+        modelId: String,
+        jsonBody: String,
+    ): Flow<String> = callbackFlow {
+        val endpoint = "$BASE_URL/$modelId:streamGenerateContent?alt=sse&key=${apiKey.trim()}"
+        val request = Request.Builder()
+            .url(endpoint)
+            .header("Accept", "text/event-stream")
+            .header("Cache-Control", "no-cache")
+            .post(jsonBody.toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+
+        val call = okHttpClient.newCall(request)
+        try {
+            call.execute().use { response ->
+                if (!response.isSuccessful) {
+                    val errorBody = response.body?.string().orEmpty()
+                    val parsedMessage = extractApiErrorMessage(errorBody, response.code)
+                    close(IOException(parsedMessage))
+                    return@callbackFlow
+                }
+
+                val source = response.body?.source()
+                if (source == null) {
+                    close(IOException("Empty streaming response body."))
+                    return@callbackFlow
+                }
+
+                while (!source.exhausted()) {
+                    val line = source.readUtf8Line() ?: break
+                    if (!line.startsWith("data:")) continue
+
+                    val dataPayload = line.removePrefix("data:").trim()
+                    if (dataPayload.isEmpty() || dataPayload == "[DONE]") continue
+
+                    val tokenText = extractTokenText(dataPayload)
+                    if (tokenText.isNotEmpty()) {
+                        trySend(tokenText)
+                    }
+                }
+                close()
+            }
+        } catch (e: Exception) {
+            if (!call.isCanceled()) {
+                close(e)
+            } else {
+                close()
+            }
+        }
+
+        awaitClose {
+            call.cancel()
+        }
+    }.flowOn(Dispatchers.IO)
+
+    private fun extractTokenText(jsonPayload: String): String {
+        return try {
+            val root = JSONObject(jsonPayload)
+            val candidates = root.optJSONArray("candidates") ?: return ""
+            if (candidates.length() == 0) return ""
+            val content = candidates.optJSONObject(0)?.optJSONObject("content") ?: return ""
+            val parts = content.optJSONArray("parts") ?: return ""
+            val sb = StringBuilder()
+            for (i in 0 until parts.length()) {
+                val partText = parts.optJSONObject(i)?.optString("text").orEmpty()
+                if (partText.isNotEmpty()) {
+                    sb.append(partText)
+                }
+            }
+            sb.toString()
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    private fun extractApiErrorMessage(rawBody: String, httpCode: Int): String {
+        return try {
+            val errObj = JSONObject(rawBody).optJSONObject("error")
+            val message = errObj?.optString("message").orEmpty()
+            if (message.isNotBlank()) "Gemini API ($httpCode): $message" else "HTTP $httpCode error"
+        } catch (_: Exception) {
+            "Gemini API request failed (HTTP $httpCode)."
+        }
+    }
+}

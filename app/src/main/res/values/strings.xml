@@ -1,0 +1,71 @@
+<resources>
+    <string name="app_name">QuickSolve Flash</string>
+    <string name="tile_label">QuickSolve</string>
+    <string name="tile_subtitle_ready">Tap to snap</string>
+    <string name="tile_subtitle_off">Tap to arm</string>
+    <string name="notification_channel_name">QuickSolve Capture Engine</string>
+    <string name="notification_channel_desc">Keeps zero-delay screen capture armed for instant answers</string>
+    <string name="notification_title">QuickSolve Flash Armed</string>
+    <string name="notification_text">Tap floating pill for instant solve, drag out to crop.</string>
+    <string name="action_instant_snap">Instant Snap</string>
+    <string name="action_drag_crop">Crop Region</string>
+    <string name="action_stop_engine">Stop</string>
+
+    <string name="status_armed">ENGINE ARMED</string>
+    <string name="status_standby">STANDBY</string>
+    <string name="hero_subtitle">Zero-delay screen frame grab with hybrid OCR and streaming Gemini 2.5 Flash.</string>
+    <string name="btn_start_engine">Start Overlay Engine</string>
+    <string name="btn_stop_engine">Stop Overlay Engine</string>
+    <string name="btn_quick_center_snap">Center Snap</string>
+    <string name="btn_open_region_crop">Drag Crop</string>
+
+    <string name="section_telemetry">LIVE TELEMETRY</string>
+    <string name="metric_capture">CAPTURE</string>
+    <string name="metric_ttft">FIRST TOKEN</string>
+    <string name="metric_total">TOTAL</string>
+    <string name="empty_telemetry_hint">Arm the engine and tap the floating edge pill to benchmark sub-600ms answers.</string>
+
+    <string name="section_permissions">SYSTEM PERMISSIONS</string>
+    <string name="perm_overlay_title">Display Over Other Apps</string>
+    <string name="perm_overlay_desc">Required for the floating edge pill, crop reticle, and answer HUD.</string>
+    <string name="perm_projection_title">Pre-Warmed Screen Capture</string>
+    <string name="perm_projection_desc">Requested once per session for sub-10ms frame grabs.</string>
+    <string name="perm_notif_title">Foreground Service Alert</string>
+    <string name="perm_notif_desc">Keeps MediaProjection alive across apps on Android 13+.</string>
+    <string name="badge_granted">GRANTED</string>
+    <string name="badge_required">REQUIRED</string>
+    <string name="badge_active">ACTIVE</string>
+    <string name="badge_ready">ON START</string>
+    <string name="btn_grant">Grant</string>
+
+    <string name="section_pipeline">GEMINI STREAMING PIPELINE</string>
+    <string name="label_api_key">Gemini API Key</string>
+    <string name="placeholder_api_key">AIzaSy...</string>
+    <string name="btn_save_key">Save Key</string>
+    <string name="key_saved_badge">KEY SAVED</string>
+    <string name="key_missing_badge">KEY NEEDED</string>
+    <string name="label_model_choice">Model</string>
+    <string name="toggle_ocr_title">Hybrid ML Kit OCR Fast-Path</string>
+    <string name="toggle_ocr_desc">Runs ~40ms on-device OCR first. Sends clean text directly; falls back to WebP vision for diagrams &amp; equations.</string>
+
+    <string name="section_gestures">ZERO-LATENCY TRIGGERS</string>
+    <string name="gesture_tap_title">1-Tap Edge Pill</string>
+    <string name="gesture_tap_desc">Crops middle 60% &amp; streams answer instantly.</string>
+    <string name="gesture_drag_title">Long-Press / Drag Out</string>
+    <string name="gesture_drag_desc">Draw selection box; fires on finger release.</string>
+
+    <string name="overlay_pill_cd">QuickSolve floating trigger pill</string>
+    <string name="overlay_copy">Copy</string>
+    <string name="overlay_copied">Copied</string>
+    <string name="overlay_retry_vision">Re-try with Vision</string>
+    <string name="overlay_dismiss_cd">Dismiss answer card</string>
+    <string name="overlay_crop_cd">Open region crop</string>
+    <string name="overlay_thinking">Solving…</string>
+    <string name="error_no_api_key">Add your Gemini API key in QuickSolve Flash to enable instant answers.</string>
+    <string name="error_capture_failed">Unable to grab screen frame. Ensure capture session is active.</string>
+    <string name="toast_overlay_needed">Grant Display Over Other Apps permission first.</string>
+    <string name="toast_api_key_saved">Gemini API key saved securely.</string>
+    <string name="toast_projection_denied">Screen capture permission was canceled.</string>
+    <string name="cd_toggle_key_visibility">Toggle API key visibility</string>
+    <string name="cd_app_logo">QuickSolve Flash logo</string>
+</resources>
