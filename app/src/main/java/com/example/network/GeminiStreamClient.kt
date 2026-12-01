@@ -175,6 +175,9 @@ object GeminiStreamClient {
             .put("model", effectiveModel)
             .put("stream", true)
             .put("temperature", 0.1)
+            .put("max_tokens", 80)
+            .put("provider", JSONObject().put("sort", "latency"))
+            .put("reasoning", JSONObject().put("enabled", false))
             .put("messages", messages)
     }
 
@@ -189,6 +192,7 @@ object GeminiStreamClient {
 
         val generationConfig = JSONObject().apply {
             put("temperature", 0.1)
+            put("maxOutputTokens", 96)
             // Zero thinking budget eliminates reasoning latency on Flash / Flash-Lite models.
             if (modelId.contains("flash", ignoreCase = true)) {
                 put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
