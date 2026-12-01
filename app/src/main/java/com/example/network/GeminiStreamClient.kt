@@ -124,51 +124,64 @@ object GeminiStreamClient {
         modelId: String,
         jsonBody: String,
     ): Flow<String> = callbackFlow {
-        val endpoint = "$BASE_URL/$modelId:streamGenerateContent?alt=sse&key=${apiKey.trim()}"
+        val endpoint = "$BASE_URL/$modelId:streamGenerateContent?alt=sse"
         val request = Request.Builder()
             .url(endpoint)
+            .header("x-goog-api-key", apiKey.trim())
             .header("Accept", "text/event-stream")
             .header("Cache-Control", "no-cache")
             .post(jsonBody.toRequestBody(JSON_MEDIA_TYPE))
             .build()
 
         val call = okHttpClient.newCall(request)
-        try {
-            call.execute().use { response ->
-                if (!response.isSuccessful) {
-                    val errorBody = response.body?.string().orEmpty()
-                    val parsedMessage = extractApiErrorMessage(errorBody, response.code)
-                    close(IOException(parsedMessage))
-                    return@callbackFlow
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                if (!call.isCanceled()) {
+                    close(e)
+                } else {
+                    close()
                 }
+            }
 
-                val source = response.body?.source()
-                if (source == null) {
-                    close(IOException("Empty streaming response body."))
-                    return@callbackFlow
-                }
+            override fun onResponse(call: Call, response: Response) {
+                response.use { resp ->
+                    if (!resp.isSuccessful) {
+                        val errorBody = resp.body?.string().orEmpty()
+                        val parsedMessage = extractApiErrorMessage(errorBody, resp.code)
+                        close(IOException(parsedMessage))
+                        return
+                    }
 
-                while (!source.exhausted()) {
-                    val line = source.readUtf8Line() ?: break
-                    if (!line.startsWith("data:")) continue
+                    val source = resp.body?.source()
+                    if (source == null) {
+                        close(IOException("Empty streaming response body."))
+                        return
+                    }
 
-                    val dataPayload = line.removePrefix("data:").trim()
-                    if (dataPayload.isEmpty() || dataPayload == "[DONE]") continue
+                    try {
+                        while (!call.isCanceled() && !source.exhausted()) {
+                            val line = source.readUtf8Line() ?: break
+                            if (!line.startsWith("data:")) continue
 
-                    val tokenText = extractTokenText(dataPayload)
-                    if (tokenText.isNotEmpty()) {
-                        trySend(tokenText)
+                            val dataPayload = line.removePrefix("data:").trim()
+                            if (dataPayload.isEmpty() || dataPayload == "[DONE]") continue
+
+                            val tokenText = extractTokenText(dataPayload)
+                            if (tokenText.isNotEmpty()) {
+                                trySend(tokenText)
+                            }
+                        }
+                        close()
+                    } catch (e: IOException) {
+                        if (!call.isCanceled()) {
+                            close(e)
+                        } else {
+                            close()
+                        }
                     }
                 }
-                close()
             }
-        } catch (e: Exception) {
-            if (!call.isCanceled()) {
-                close(e)
-            } else {
-                close()
-            }
-        }
+        })
 
         awaitClose {
             call.cancel()

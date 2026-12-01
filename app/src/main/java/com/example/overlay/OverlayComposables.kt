@@ -35,6 +35,8 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Crop
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.ImageSearch
+import androidx.compose.material.icons.rounded.RemoveRedEye
+import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -77,6 +79,7 @@ import kotlinx.coroutines.delay
 @Composable
 fun FloatingEdgePill(
     isStreaming: Boolean,
+    isWatching: Boolean,
     isDockedRight: Boolean,
     hasApiKey: Boolean,
 ) {
@@ -100,12 +103,14 @@ fun FloatingEdgePill(
 
         val borderColor = when {
             isStreaming -> MaterialTheme.colorScheme.primary
+            isWatching -> MaterialTheme.colorScheme.secondary
             !hasApiKey -> MaterialTheme.colorScheme.tertiary
             else -> MaterialTheme.colorScheme.primary.copy(alpha = 0.72f)
         }
 
         val statusDotColor = when {
             isStreaming -> MaterialTheme.colorScheme.primary
+            isWatching -> MaterialTheme.colorScheme.secondary
             !hasApiKey -> MaterialTheme.colorScheme.tertiary
             else -> MaterialTheme.colorScheme.secondary
         }
@@ -138,14 +143,18 @@ fun FloatingEdgePill(
                     Box(
                         modifier = Modifier
                             .size(7.dp)
-                            .alpha(if (isStreaming) pulseAlpha else 1f)
+                            .alpha(if (isStreaming || isWatching) pulseAlpha else 1f)
                             .clip(CircleShape)
                             .background(statusDotColor),
                     )
                     Icon(
-                        imageVector = Icons.Rounded.Bolt,
+                        imageVector = if (isWatching) Icons.Rounded.RemoveRedEye else Icons.Rounded.Bolt,
                         contentDescription = stringResource(R.string.overlay_pill_cd),
-                        tint = if (hasApiKey) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary,
+                        tint = when {
+                            !hasApiKey -> MaterialTheme.colorScheme.tertiary
+                            isWatching -> MaterialTheme.colorScheme.secondary
+                            else -> MaterialTheme.colorScheme.primary
+                        },
                         modifier = Modifier.size(22.dp),
                     )
                 }
@@ -161,9 +170,11 @@ fun FloatingEdgePill(
 @Composable
 fun AnswerCardOverlay(
     state: OverlayAnswerState,
+    isWatching: Boolean,
     onCopy: (String) -> Unit,
     onRetryWithVision: () -> Unit,
     onOpenCrop: () -> Unit,
+    onStopWatch: () -> Unit,
     onDismiss: () -> Unit,
     onDragDelta: (dx: Float, dy: Float) -> Unit,
 ) {
@@ -233,6 +244,7 @@ fun AnswerCardOverlay(
                     PipelineModeChip(
                         mode = state.metrics.pipelineMode,
                         isStreaming = state.isStreaming,
+                        isWatching = isWatching,
                     )
 
                     Spacer(modifier = Modifier.width(8.dp))
@@ -349,7 +361,7 @@ fun AnswerCardOverlay(
                                 copied = true
                             },
                             modifier = Modifier
-                                .height(40.dp)
+                                .height(48.dp)
                                 .testTag("overlay_copy_button"),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                             border = BorderStroke(
@@ -377,7 +389,7 @@ fun AnswerCardOverlay(
                         OutlinedButton(
                             onClick = onRetryWithVision,
                             modifier = Modifier
-                                .height(40.dp)
+                                .height(48.dp)
                                 .testTag("overlay_retry_vision_button"),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.8f)),
@@ -399,6 +411,32 @@ fun AnswerCardOverlay(
                             )
                         }
                     }
+
+                    if (isWatching) {
+                        OutlinedButton(
+                            onClick = onStopWatch,
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("overlay_stop_watch_button"),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.8f)),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = MaterialTheme.colorScheme.error,
+                            ),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.StopCircle,
+                                contentDescription = null,
+                                modifier = Modifier.size(15.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.overlay_stop_watch),
+                                style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.5.sp),
+                                maxLines = 1,
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -409,16 +447,24 @@ fun AnswerCardOverlay(
 private fun PipelineModeChip(
     mode: SolvePipelineMode,
     isStreaming: Boolean,
+    isWatching: Boolean,
 ) {
-    val bgColor = when (mode) {
-        SolvePipelineMode.OCR_TEXT -> MaterialTheme.colorScheme.secondaryContainer
-        SolvePipelineMode.VISION_WEBP -> MaterialTheme.colorScheme.primaryContainer
-        SolvePipelineMode.IDLE -> MaterialTheme.colorScheme.surfaceVariant
+    val bgColor = when {
+        isWatching -> MaterialTheme.colorScheme.secondaryContainer
+        mode == SolvePipelineMode.OCR_TEXT -> MaterialTheme.colorScheme.secondaryContainer
+        mode == SolvePipelineMode.VISION_WEBP -> MaterialTheme.colorScheme.primaryContainer
+        else -> MaterialTheme.colorScheme.surfaceVariant
     }
-    val fgColor = when (mode) {
-        SolvePipelineMode.OCR_TEXT -> MaterialTheme.colorScheme.secondary
-        SolvePipelineMode.VISION_WEBP -> MaterialTheme.colorScheme.primary
-        SolvePipelineMode.IDLE -> MaterialTheme.colorScheme.onSurfaceVariant
+    val fgColor = when {
+        isWatching -> MaterialTheme.colorScheme.secondary
+        mode == SolvePipelineMode.OCR_TEXT -> MaterialTheme.colorScheme.secondary
+        mode == SolvePipelineMode.VISION_WEBP -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val label = if (isWatching) {
+        if (isStreaming) "LIVE ●" else stringResource(R.string.badge_watching)
+    } else {
+        if (isStreaming) "${mode.badgeLabel} ●" else mode.badgeLabel
     }
 
     Box(
@@ -429,7 +475,7 @@ private fun PipelineModeChip(
             .padding(horizontal = 6.dp, vertical = 3.dp),
     ) {
         Text(
-            text = if (isStreaming) "${mode.badgeLabel} ●" else mode.badgeLabel,
+            text = label,
             style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
             color = fgColor,
             maxLines = 1,

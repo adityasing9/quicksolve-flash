@@ -18,6 +18,12 @@
     <string name="btn_stop_engine">Stop Overlay Engine</string>
     <string name="btn_quick_center_snap">Center Snap</string>
     <string name="btn_open_region_crop">Drag Crop</string>
+    <string name="btn_watch_region">Watch Area</string>
+    <string name="btn_stop_watch">Stop Watch</string>
+    <string name="action_watch_region">Watch Area</string>
+    <string name="action_stop_watch">Stop Watch</string>
+    <string name="overlay_stop_watch">Stop Watch</string>
+    <string name="badge_watching">WATCHING</string>
 
     <string name="section_telemetry">LIVE TELEMETRY</string>
     <string name="metric_capture">CAPTURE</string>

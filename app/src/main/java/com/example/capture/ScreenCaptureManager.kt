@@ -36,6 +36,7 @@ class ScreenCaptureManager(
 ) {
     private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val frameLock = Any()
+    private val readerLock = Any()
 
     private val captureThread = HandlerThread("QuickSolveCaptureThread", Process.THREAD_PRIORITY_URGENT_DISPLAY).apply {
         start()
@@ -63,10 +64,13 @@ class ScreenCaptureManager(
 
     private val imageAvailableListener = ImageReader.OnImageAvailableListener { reader ->
         if (isPausedForScreenOff.get() || isReleased.get()) return@OnImageAvailableListener
-        val image = try {
-            reader.acquireLatestImage()
-        } catch (_: IllegalStateException) {
-            null
+        val image = synchronized(readerLock) {
+            if (isReleased.get() || reader !== imageReader) return@synchronized null
+            try {
+                reader.acquireLatestImage()
+            } catch (_: IllegalStateException) {
+                null
+            }
         } ?: return@OnImageAvailableListener
 
         try {
@@ -164,15 +168,18 @@ class ScreenCaptureManager(
         if (isReleased.get()) return
         screenWidth = newWidth
         screenHeight = newHeight
-        val oldReader = imageReader
-        val newReader = ImageReader.newInstance(newWidth, newHeight, PixelFormat.RGBA_8888, 2)
-        if (!isPausedForScreenOff.get()) {
-            newReader.setOnImageAvailableListener(imageAvailableListener, captureHandler)
+        val oldReader: ImageReader?
+        synchronized(readerLock) {
+            oldReader = imageReader
+            val newReader = ImageReader.newInstance(newWidth, newHeight, PixelFormat.RGBA_8888, 2)
+            if (!isPausedForScreenOff.get()) {
+                newReader.setOnImageAvailableListener(imageAvailableListener, captureHandler)
+            }
+            imageReader = newReader
+            virtualDisplay?.resize(newWidth, newHeight, screenDensityDpi)
+            virtualDisplay?.surface = newReader.surface
+            oldReader?.setOnImageAvailableListener(null, null)
         }
-        imageReader = newReader
-        virtualDisplay?.resize(newWidth, newHeight, screenDensityDpi)
-        virtualDisplay?.surface = newReader.surface
-        oldReader?.setOnImageAvailableListener(null, null)
         oldReader?.close()
     }
 
@@ -226,10 +233,13 @@ class ScreenCaptureManager(
     private fun grabFreshFullFrame(): Bitmap? {
         if (isReleased.get()) return null
 
-        val freshImage = try {
-            imageReader?.acquireLatestImage()
-        } catch (_: IllegalStateException) {
-            null
+        val freshImage = synchronized(readerLock) {
+            if (isReleased.get()) return@synchronized null
+            try {
+                imageReader?.acquireLatestImage()
+            } catch (_: IllegalStateException) {
+                null
+            }
         }
 
         if (freshImage != null) {
@@ -286,6 +296,39 @@ class ScreenCaptureManager(
     }
 
     /**
+     * Computes a fast 16x16 grayscale luma fingerprint for change detection (~1-2ms).
+     */
+    fun computeLumaGrid16x16(bitmap: Bitmap): IntArray {
+        val grid = IntArray(256)
+        val w = max(1, bitmap.width)
+        val h = max(1, bitmap.height)
+        for (gy in 0 until 16) {
+            val py = ((gy + 0.5f) * h / 16f).toInt().coerceIn(0, h - 1)
+            for (gx in 0 until 16) {
+                val px = ((gx + 0.5f) * w / 16f).toInt().coerceIn(0, w - 1)
+                val c = bitmap.getPixel(px, py)
+                val r = (c shr 16) and 0xFF
+                val g = (c shr 8) and 0xFF
+                val b = c and 0xFF
+                grid[gy * 16 + gx] = (r * 77 + g * 150 + b * 29) shr 8
+            }
+        }
+        return grid
+    }
+
+    fun meanLumaDiff(a: IntArray, b: IntArray): Float {
+        if (a.size != b.size || a.isEmpty()) return 255f
+        var sum = 0
+        for (i in a.indices) {
+            val d = a[i] - b[i]
+            sum += if (d < 0) -d else d
+        }
+        return sum.toFloat() / a.size.toFloat()
+    }
+
+    fun isScreenOffPaused(): Boolean = isPausedForScreenOff.get()
+
+    /**
      * Resizes to maxWidth (preserving aspect ratio) and compresses to WEBP_LOSSY at quality 75.
      */
     fun compressToWebp(bitmap: Bitmap, maxWidth: Int = 768, quality: Int = 75): ByteArray {
@@ -333,12 +376,14 @@ class ScreenCaptureManager(
             // Projection already stopped.
         }
 
-        imageReader?.setOnImageAvailableListener(null, null)
-        virtualDisplay?.release()
-        virtualDisplay = null
+        synchronized(readerLock) {
+            imageReader?.setOnImageAvailableListener(null, null)
+            virtualDisplay?.release()
+            virtualDisplay = null
 
-        imageReader?.close()
-        imageReader = null
+            imageReader?.close()
+            imageReader = null
+        }
 
         try {
             mediaProjection.stop()

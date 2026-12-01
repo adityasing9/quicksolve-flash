@@ -33,6 +33,7 @@ data class EngineRuntimeState(
     val isServiceRunning: Boolean = false,
     val isProjectionActive: Boolean = false,
     val isCropModeActive: Boolean = false,
+    val isWatching: Boolean = false,
     val answerState: OverlayAnswerState = OverlayAnswerState(),
     val lastCompletedAnswer: String = "",
     val lastMetrics: LatencyMetrics = LatencyMetrics(),
@@ -52,6 +53,7 @@ object QuickSolveStateHolder {
                 isServiceRunning = running,
                 isProjectionActive = projectionActive,
                 isCropModeActive = if (!running) false else current.isCropModeActive,
+                isWatching = if (!running) false else current.isWatching,
                 answerState = if (!running) OverlayAnswerState() else current.answerState,
             )
         }
@@ -59,6 +61,10 @@ object QuickSolveStateHolder {
 
     fun setCropModeActive(active: Boolean) {
         _state.update { it.copy(isCropModeActive = active) }
+    }
+
+    fun setWatching(watching: Boolean) {
+        _state.update { it.copy(isWatching = watching) }
     }
 
     fun startNewSolve(captureMs: Long, pipelineMode: SolvePipelineMode, ocrMs: Long? = null, payloadBytes: Int? = null) {

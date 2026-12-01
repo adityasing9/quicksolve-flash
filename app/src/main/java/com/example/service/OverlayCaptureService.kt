@@ -46,6 +46,7 @@ import com.example.overlay.AnswerCardOverlay
 import com.example.overlay.CropOverlayView
 import com.example.overlay.FloatingEdgePill
 import com.example.overlay.OverlayLifecycleOwner
+import com.example.overlay.WatchReticleOverlayView
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -74,6 +75,7 @@ class OverlayCaptureService : Service() {
 
     private var screenCaptureManager: ScreenCaptureManager? = null
     private var activeSolveJob: Job? = null
+    private var watchJob: Job? = null
 
     // Floating Edge Pill Window
     private var pillView: ComposeView? = null
@@ -89,6 +91,9 @@ class OverlayCaptureService : Service() {
 
     // Full-screen Drag-to-Crop Overlay Window
     private var cropOverlayView: CropOverlayView? = null
+
+    // Non-touchable Watch Region Reticle Window
+    private var watchReticleView: WatchReticleOverlayView? = null
 
     // Last cropped frame retained for 1-tap "Re-try with Vision"
     private val lastBitmapLock = Any()
@@ -130,13 +135,29 @@ class OverlayCaptureService : Service() {
             ACTION_INSTANT_SNAP -> {
                 if (screenCaptureManager != null) {
                     triggerSolve(cropRect = null)
+                } else {
+                    stopSelf()
                 }
             }
 
             ACTION_START_CROP -> {
                 if (screenCaptureManager != null) {
-                    showCropOverlay()
+                    showCropOverlay(isWatchMode = false)
+                } else {
+                    stopSelf()
                 }
+            }
+
+            ACTION_START_WATCH -> {
+                if (screenCaptureManager != null) {
+                    showCropOverlay(isWatchMode = true)
+                } else {
+                    stopSelf()
+                }
+            }
+
+            ACTION_STOP_WATCH -> {
+                stopContinuousWatch()
             }
 
             ACTION_STOP -> {
@@ -230,6 +251,7 @@ class OverlayCaptureService : Service() {
                 val keyReady by hasSavedApiKey.collectAsState()
                 FloatingEdgePill(
                     isStreaming = engineState.answerState.isStreaming,
+                    isWatching = engineState.isWatching,
                     isDockedRight = dockedRight,
                     hasApiKey = keyReady,
                 )
@@ -370,9 +392,11 @@ class OverlayCaptureService : Service() {
                 if (answerState.visible) {
                     AnswerCardOverlay(
                         state = answerState,
+                        isWatching = engineState.isWatching,
                         onCopy = { text -> copyToClipboard(text) },
                         onRetryWithVision = { retryLastCaptureWithVision() },
-                        onOpenCrop = { showCropOverlay() },
+                        onOpenCrop = { showCropOverlay(isWatchMode = false) },
+                        onStopWatch = { stopContinuousWatch() },
                         onDismiss = { dismissAnswerOverlay() },
                         onDragDelta = { dx, dy -> moveAnswerCardBy(dx, dy) },
                     )
@@ -409,12 +433,15 @@ class OverlayCaptureService : Service() {
         setAnswerCardVisible(false)
     }
 
-    private fun showCropOverlay() {
+    private fun showCropOverlay(isWatchMode: Boolean = false) {
         if (!Settings.canDrawOverlays(this)) return
         if (cropOverlayView != null) return
 
         // Cancel any active stream and hide existing card so user has an unobstructed view.
         activeSolveJob?.cancel()
+        if (!isWatchMode) {
+            stopContinuousWatch()
+        }
         QuickSolveStateHolder.dismissAnswerCard()
         setAnswerCardVisible(false)
         pillView?.visibility = View.INVISIBLE
@@ -437,10 +464,15 @@ class OverlayCaptureService : Service() {
 
         val overlay = CropOverlayView(
             context = this,
+            isWatchMode = isWatchMode,
             onRegionSelected = { selectedRect ->
                 removeCropOverlay()
-                // Fire immediately on ACTION_UP after a single vsync (18ms) so SurfaceFlinger clears the scrim.
-                triggerSolve(cropRect = selectedRect, waitForSurfaceClearMs = 18L)
+                if (isWatchMode) {
+                    startContinuousWatch(selectedRect)
+                } else {
+                    // Fire immediately on ACTION_UP after a single vsync (18ms) so SurfaceFlinger clears the scrim.
+                    triggerSolve(cropRect = selectedRect, waitForSurfaceClearMs = 18L)
+                }
             },
             onCancel = {
                 removeCropOverlay()
@@ -462,6 +494,208 @@ class OverlayCaptureService : Service() {
             // Already removed.
         }
         QuickSolveStateHolder.setCropModeActive(false)
+    }
+
+    private fun startContinuousWatch(watchRect: Rect) {
+        stopContinuousWatch()
+        val captureMgr = screenCaptureManager ?: return
+
+        pillView?.visibility = View.VISIBLE
+        attachWatchReticle(watchRect)
+        QuickSolveStateHolder.setWatching(true)
+
+        watchJob = serviceScope.launch {
+            // Wait a brief moment for the crop scrim to clear SurfaceFlinger.
+            delay(36L)
+
+            var lastSolvedGrid: IntArray? = null
+            var lastSolvedOcrNormalized: String? = null
+
+            // Solve the initial frame right away.
+            val initialFrame = withContext(Dispatchers.Default) {
+                captureMgr.captureRectCrop(watchRect)
+            }
+            if (initialFrame != null) {
+                lastSolvedGrid = withContext(Dispatchers.Default) {
+                    captureMgr.computeLumaGrid16x16(initialFrame)
+                }
+                lastSolvedOcrNormalized = solvePreCapturedBitmap(
+                    bitmap = initialFrame,
+                    captureMgr = captureMgr,
+                    previousNormalizedOcr = null,
+                )
+            }
+
+            while (true) {
+                delay(WATCH_POLL_INTERVAL_MS)
+                if (captureMgr.isScreenOffPaused()) continue
+                if (activeSolveJob?.isActive == true) continue
+
+                val probeFrame = withContext(Dispatchers.Default) {
+                    captureMgr.captureRectCrop(watchRect)
+                } ?: continue
+
+                val probeGrid = withContext(Dispatchers.Default) {
+                    try {
+                        captureMgr.computeLumaGrid16x16(probeFrame)
+                    } finally {
+                        probeFrame.recycle()
+                    }
+                }
+
+                val prevGrid = lastSolvedGrid
+                val diff = if (prevGrid != null) captureMgr.meanLumaDiff(probeGrid, prevGrid) else 255f
+                if (diff < WATCH_LUMA_DIFF_THRESHOLD) {
+                    continue
+                }
+
+                // Wait briefly for live website transitions/animations to settle before solving.
+                delay(WATCH_SETTLE_DELAY_MS)
+                val settledFrame = withContext(Dispatchers.Default) {
+                    captureMgr.captureRectCrop(watchRect)
+                } ?: continue
+
+                val settledGrid = withContext(Dispatchers.Default) {
+                    captureMgr.computeLumaGrid16x16(settledFrame)
+                }
+                lastSolvedGrid = settledGrid
+
+                val newOcr = solvePreCapturedBitmap(
+                    bitmap = settledFrame,
+                    captureMgr = captureMgr,
+                    previousNormalizedOcr = lastSolvedOcrNormalized,
+                )
+                if (newOcr != null) {
+                    lastSolvedOcrNormalized = newOcr
+                }
+            }
+        }
+    }
+
+    private fun stopContinuousWatch() {
+        watchJob?.cancel()
+        watchJob = null
+        removeWatchReticle()
+        QuickSolveStateHolder.setWatching(false)
+    }
+
+    private fun attachWatchReticle(watchRect: Rect) {
+        removeWatchReticle()
+        if (!Settings.canDrawOverlays(this)) return
+
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
+
+        val reticle = WatchReticleOverlayView(this, watchRect)
+        watchReticleView = reticle
+        windowManager.addView(reticle, params)
+    }
+
+    private fun removeWatchReticle() {
+        val view = watchReticleView ?: return
+        watchReticleView = null
+        try {
+            windowManager.removeViewImmediate(view)
+        } catch (_: IllegalArgumentException) {
+            // Already detached.
+        }
+    }
+
+    /**
+     * Solves a pre-captured bitmap for Continuous Watch Mode. Returns the normalized OCR text
+     * if ML Kit fast-path succeeded (for deduplication), or null if vision path was used.
+     */
+    private suspend fun solvePreCapturedBitmap(
+        bitmap: Bitmap,
+        captureMgr: ScreenCaptureManager,
+        previousNormalizedOcr: String?,
+    ): String? {
+        val triggerStartMs = SystemClock.elapsedRealtime()
+        val settings = settingsRepository.getCurrentSettings()
+
+        if (settings.apiKey.isBlank()) {
+            bitmap.recycle()
+            setAnswerCardVisible(true)
+            QuickSolveStateHolder.showError(getString(R.string.error_no_api_key))
+            return null
+        }
+
+        if (settings.textFirstFastPath) {
+            val ocrOutcome = withContext(Dispatchers.Default) {
+                ocrFastPath.analyze(bitmap)
+            }
+            if (ocrOutcome.isCleanForTextFastPath) {
+                val normalized = ocrOutcome.extractedText.replace(Regex("\\s+"), " ").trim()
+                if (normalized == previousNormalizedOcr) {
+                    bitmap.recycle()
+                    return normalized
+                }
+                saveLastCroppedBitmap(bitmap)
+                bitmap.recycle()
+                setAnswerCardVisible(true)
+                QuickSolveStateHolder.startNewSolve(
+                    captureMs = 0L,
+                    pipelineMode = SolvePipelineMode.OCR_TEXT,
+                    ocrMs = ocrOutcome.elapsedMs,
+                    payloadBytes = ocrOutcome.extractedText.toByteArray().size,
+                )
+                activeSolveJob?.cancel()
+                activeSolveJob = serviceScope.launch {
+                    streamAnswerFlow(
+                        flow = GeminiStreamClient.streamFromText(
+                            apiKey = settings.apiKey,
+                            modelId = settings.modelId,
+                            text = ocrOutcome.extractedText,
+                        ),
+                        triggerStartMs = triggerStartMs,
+                        canRetryVisionOnError = true,
+                    )
+                }
+                return normalized
+            }
+        }
+
+        saveLastCroppedBitmap(bitmap)
+        val webpBytes = withContext(Dispatchers.Default) {
+            try {
+                captureMgr.compressToWebp(bitmap, maxWidth = 768, quality = 75)
+            } finally {
+                bitmap.recycle()
+            }
+        }
+        setAnswerCardVisible(true)
+        QuickSolveStateHolder.startNewSolve(
+            captureMs = 0L,
+            pipelineMode = SolvePipelineMode.VISION_WEBP,
+            payloadBytes = webpBytes.size,
+        )
+        activeSolveJob?.cancel()
+        activeSolveJob = serviceScope.launch {
+            streamAnswerFlow(
+                flow = GeminiStreamClient.streamFromImage(
+                    apiKey = settings.apiKey,
+                    modelId = settings.modelId,
+                    webpBytes = webpBytes,
+                ),
+                triggerStartMs = triggerStartMs,
+                canRetryVisionOnError = false,
+            )
+        }
+        return null
     }
 
     private fun triggerSolve(cropRect: Rect?, waitForSurfaceClearMs: Long = 0L) {
@@ -628,10 +862,11 @@ class OverlayCaptureService : Service() {
     }
 
     private fun saveLastCroppedBitmap(bitmap: Bitmap) {
+        val safeCopy = if (!bitmap.isRecycled) bitmap.copy(Bitmap.Config.ARGB_8888, false) else null
         synchronized(lastBitmapLock) {
             val previous = lastCroppedBitmap
-            lastCroppedBitmap = bitmap
-            if (previous != null && previous !== bitmap && !previous.isRecycled) {
+            lastCroppedBitmap = safeCopy
+            if (previous != null && !previous.isRecycled) {
                 previous.recycle()
             }
         }
@@ -723,9 +958,12 @@ class OverlayCaptureService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        watchJob?.cancel()
+        watchJob = null
         activeSolveJob?.cancel()
         mainHandler.removeCallbacksAndMessages(null)
 
+        removeWatchReticle()
         removeCropOverlay()
 
         pillView?.let { view ->
@@ -771,11 +1009,16 @@ class OverlayCaptureService : Service() {
     companion object {
         private const val CHANNEL_ID = "quicksolve_overlay_engine"
         private const val NOTIFICATION_ID = 4201
+        private const val WATCH_POLL_INTERVAL_MS = 450L
+        private const val WATCH_SETTLE_DELAY_MS = 240L
+        private const val WATCH_LUMA_DIFF_THRESHOLD = 6.5f
 
         const val ACTION_START = "com.example.action.START_OVERLAY_ENGINE"
         const val ACTION_STOP = "com.example.action.STOP_OVERLAY_ENGINE"
         const val ACTION_INSTANT_SNAP = "com.example.action.INSTANT_SNAP"
         const val ACTION_START_CROP = "com.example.action.START_CROP"
+        const val ACTION_START_WATCH = "com.example.action.START_WATCH"
+        const val ACTION_STOP_WATCH = "com.example.action.STOP_WATCH"
 
         const val EXTRA_RESULT_CODE = "extra_result_code"
         const val EXTRA_PROJECTION_DATA = "extra_projection_data"

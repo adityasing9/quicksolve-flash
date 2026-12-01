@@ -100,6 +100,16 @@ class MainActivity : ComponentActivity() {
                                 .setAction(OverlayCaptureService.ACTION_START_CROP),
                         )
                     },
+                    onToggleWatchRegion = {
+                        val action = if (uiState.engineState.isWatching) {
+                            OverlayCaptureService.ACTION_STOP_WATCH
+                        } else {
+                            OverlayCaptureService.ACTION_START_WATCH
+                        }
+                        startService(
+                            Intent(this, OverlayCaptureService::class.java).setAction(action),
+                        )
+                    },
                 )
             }
         }

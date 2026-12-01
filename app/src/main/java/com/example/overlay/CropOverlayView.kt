@@ -23,6 +23,7 @@ import kotlin.math.roundToInt
 @SuppressLint("ViewConstructor")
 class CropOverlayView(
     context: Context,
+    private val isWatchMode: Boolean = false,
     private val onRegionSelected: (Rect) -> Unit,
     private val onCancel: () -> Unit,
 ) : View(context) {
@@ -138,7 +139,8 @@ class CropOverlayView(
         val boxW = selectionRectF.width().roundToInt()
         val boxH = selectionRectF.height().roundToInt()
         if (boxW > 12 && boxH > 12) {
-            val badgeText = "${boxW}×${boxH} px  •  RELEASE TO SOLVE"
+            val actionSuffix = if (isWatchMode) "RELEASE TO WATCH LIVE" else "RELEASE TO SOLVE"
+            val badgeText = "${boxW}×${boxH} px  •  $actionSuffix"
             val textWidth = dimBadgeTextPaint.measureText(badgeText)
             val padH = 12f * density
             val badgeH = 26f * density
@@ -159,7 +161,11 @@ class CropOverlayView(
     }
 
     private fun drawTopHintPill(canvas: Canvas, viewWidth: Float) {
-        val hint = "DRAG BOX TO SOLVE  •  TAP TO CANCEL"
+        val hint = if (isWatchMode) {
+            "DRAG WATCH AREA  •  AUTO-SOLVES ON CHANGE"
+        } else {
+            "DRAG BOX TO SOLVE  •  TAP TO CANCEL"
+        }
         val textWidth = labelTextPaint.measureText(hint)
         val padH = 18f * density
         val pillH = 38f * density

@@ -45,6 +45,7 @@ import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.RemoveRedEye
 import androidx.compose.material.icons.rounded.ScreenshotMonitor
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Stop
@@ -112,6 +113,7 @@ fun QuickSolveDashboardScreen(
     onToggleEngine: () -> Unit,
     onQuickCenterSnap: () -> Unit,
     onOpenRegionCrop: () -> Unit,
+    onToggleWatchRegion: () -> Unit,
 ) {
     val primaryGlow = MaterialTheme.colorScheme.primary
     val secondaryGlow = MaterialTheme.colorScheme.secondary
@@ -189,6 +191,7 @@ fun QuickSolveDashboardScreen(
                                 onToggleEngine = onToggleEngine,
                                 onQuickCenterSnap = onQuickCenterSnap,
                                 onOpenRegionCrop = onOpenRegionCrop,
+                                onToggleWatchRegion = onToggleWatchRegion,
                             )
                             TelemetryCard(
                                 metrics = uiState.engineState.lastMetrics,
@@ -228,6 +231,7 @@ fun QuickSolveDashboardScreen(
                             onToggleEngine = onToggleEngine,
                             onQuickCenterSnap = onQuickCenterSnap,
                             onOpenRegionCrop = onOpenRegionCrop,
+                            onToggleWatchRegion = onToggleWatchRegion,
                         )
                         TelemetryCard(
                             metrics = uiState.engineState.lastMetrics,
@@ -352,8 +356,10 @@ private fun EngineControlCard(
     onToggleEngine: () -> Unit,
     onQuickCenterSnap: () -> Unit,
     onOpenRegionCrop: () -> Unit,
+    onToggleWatchRegion: () -> Unit,
 ) {
     val isRunning = uiState.engineState.isServiceRunning
+    val isWatching = uiState.engineState.isWatching
     val borderColor = if (isRunning) {
         MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f)
     } else {
@@ -402,54 +408,86 @@ private fun EngineControlCard(
             }
 
             AnimatedVisibility(visible = isRunning) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    OutlinedButton(
-                        onClick = onQuickCenterSnap,
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .testTag("quick_center_snap_button"),
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            contentColor = MaterialTheme.colorScheme.primary,
-                        ),
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.CenterFocusStrong,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = stringResource(R.string.btn_quick_center_snap),
-                            style = MaterialTheme.typography.labelLarge,
-                        )
+                        OutlinedButton(
+                            onClick = onQuickCenterSnap,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("quick_center_snap_button"),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = MaterialTheme.colorScheme.primary,
+                            ),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CenterFocusStrong,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.btn_quick_center_snap),
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                        }
+
+                        OutlinedButton(
+                            onClick = onOpenRegionCrop,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("open_region_crop_button"),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.7f)),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = MaterialTheme.colorScheme.secondary,
+                            ),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Crop,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.btn_open_region_crop),
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                        }
                     }
 
                     OutlinedButton(
-                        onClick = onOpenRegionCrop,
+                        onClick = onToggleWatchRegion,
                         modifier = Modifier
-                            .weight(1f)
+                            .fillMaxWidth()
                             .height(48.dp)
-                            .testTag("open_region_crop_button"),
+                            .testTag("toggle_watch_region_button"),
                         shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.7f)),
+                        border = BorderStroke(
+                            1.dp,
+                            if (isWatching) MaterialTheme.colorScheme.error.copy(alpha = 0.8f)
+                            else MaterialTheme.colorScheme.secondary.copy(alpha = 0.7f),
+                        ),
                         colors = ButtonDefaults.outlinedButtonColors(
-                            contentColor = MaterialTheme.colorScheme.secondary,
+                            contentColor = if (isWatching) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary,
                         ),
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Crop,
+                            imageVector = if (isWatching) Icons.Rounded.Stop else Icons.Rounded.RemoveRedEye,
                             contentDescription = null,
                             modifier = Modifier.size(18.dp),
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = stringResource(R.string.btn_open_region_crop),
+                            text = stringResource(
+                                if (isWatching) R.string.btn_stop_watch else R.string.btn_watch_region,
+                            ),
                             style = MaterialTheme.typography.labelLarge,
                         )
                     }
